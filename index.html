@@ -358,6 +358,8 @@ html.sp .floorbar input[type=date]{flex:1 1 150px}
 .fr-b{border-top:1px solid rgba(0,0,0,.12);padding-top:2px;line-height:1.25}
 .fr-b:first-child{border-top:none;padding-top:0}
 .fr-linkonly .fr-sub{font-weight:bold;white-space:normal}
+.fr-swap{font-size:11px;font-weight:bold;color:#B26A00}
+.linkBadge.swapBadge{background:#FFF1DC;color:#B26A00}
 .fr-bt{flex-wrap:wrap;display:flex;justify-content:space-between;align-items:baseline;gap:2px;font-size:clamp(9px,calc(var(--u)*.27),13px)}
 .fr-party.np{color:#B23A3A}
 .frMeal{font-size:clamp(9px,calc(var(--u)*.27),14px);color:#00424A;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-all}
@@ -584,6 +586,11 @@ function switchView(v){ try{ localStorage.setItem('kizuna_view', v); }catch(e){}
         </div>
       </div>
       <div class="field"><label>人数（任意）</label><input type="number" id="f_party" min="1"></div>
+    </div>
+    <div class="field" id="swapField">
+      <label>入れ替え（個室を前半・後半で使う）</label>
+      <div class="chips" id="swapChips"></div>
+      <div class="hint">「入れ替えあり」にすると、この予約は2時間で終わる扱いになり、そのあとの時間に次の組を入れられます。時間を先に選ぶと空いている部屋が出ます</div>
     </div>
     <div class="field"><label>お名前（任意・空なら「仮押さえ」として表示）</label><input type="text" id="f_name" placeholder="例）山田様"></div>
     <div class="field">
@@ -956,6 +963,7 @@ function floorBlockHtml(r){
   return '<div class="fr-b" data-resv="'+escapeAttr(r.id)+'">'
     + '<div class="fr-bt"><b>'+(r.startRaw || '時間未定')+'</b>'+(hasNote ? '<span class="fr-star">※</span>' : '')+(r.partySize ? '<span class="fr-party">'+r.partySize+'名</span>' : '<span class="fr-party np">人数未定</span>')+'</div>'
     + '<div class="fr-name">'+escapeHtml(r.name ? r.name : '仮押さえ')+'</div>'
+    + (r.swap ? '<div class="fr-swap">入替 〜'+escapeHtml(r.end||'')+'</div>' : '')
     + floorDetailHtml(r, 'fr')
     + '</div>';
 }
@@ -1613,7 +1621,7 @@ function renderList(store, resv){
   }
   rows.forEach(r=>{
     const names = r.resourceIds.map(id=>{ const res = store.resources.find(x=>x.id===id); return res?res.name:id; });
-    const roomLabel = names.join('+') + (r.resourceIds.length>1 ? '<span class="linkBadge">連結</span>' : '');
+    const roomLabel = names.join('+') + (r.resourceIds.length>1 ? '<span class="linkBadge">連結</span>' : '') + (r.swap ? '<span class="linkBadge swapBadge">入替〜'+escapeHtml(r.end||'')+'</span>' : '');
     const tr = document.createElement('tr');
     const statusClass = r.status==='確定' ? 'confirmed' : (r.status==='仮押さえ' ? 'temp' : 'cancel');
     tr.innerHTML = '<td class="opcell"></td>'
@@ -1652,6 +1660,8 @@ function toggleDetail(tr, r, store){
     + '金額：' + escapeHtml(r.amount || '（未登録）') + '　／　経路：' + escapeHtml(r.route||'（未登録）')
     + '<div class="hist">' + histHtml + '</div>'
     + (hasRooms(store) ? '<div style="margin-top:6px"><label style="font-size:10px;color:#888">席・個室（複数選べます）</label><div class="chips" id="'+uid+'_rooms">'+roomChipsHtml+'</div></div>' : '')
+    + (hasRooms(store) ? '<div style="margin-top:6px"><label style="font-size:10px;color:#888">入れ替え（個室を前半・後半で使う）</label><div class="chips" id="'+uid+'_swap">'
+      + SWAP_OPTS.map((v,k)=> '<div class="chip'+((k===1)===!!r.swap?' selected':'')+'" data-value="'+escapeAttr(v)+'">'+escapeHtml(v)+'</div>').join('') + '</div></div>' : '')
     + '<div class="editGrid" id="'+uid+'">'
     + '<div><label>お名前</label><input type="text" class="e_name" value="'+escapeAttr(r.name)+'"></div>'
     + '<div><label>時間</label><div style="display:flex;gap:4px"><select class="e_hour">'+hourOptionsHtml(rh)+'</select><select class="e_minute">'+minuteOptionsHtml(rm)+'</select></div></div>'
@@ -1670,6 +1680,12 @@ function toggleDetail(tr, r, store){
   if(roomsWrap){
     roomsWrap.querySelectorAll('.chip').forEach(c=>{ c.onclick = ()=> c.classList.toggle('selected'); });
   }
+  const swapWrap = dr.querySelector('#'+uid+'_swap');
+  if(swapWrap){
+    swapWrap.querySelectorAll('.chip').forEach(c=>{ c.onclick = ()=>{
+      swapWrap.querySelectorAll('.chip').forEach(x=> x.classList.remove('selected')); c.classList.add('selected');
+    }; });
+  }
   const routeWrap = dr.querySelector('#'+uid+'_route');
   routeWrap.querySelectorAll('.chip').forEach(c=>{ c.onclick = ()=>{
     routeWrap.querySelectorAll('.chip').forEach(x=> x.classList.remove('selected')); c.classList.add('selected');
@@ -1687,6 +1703,7 @@ function toggleDetail(tr, r, store){
     };
     const routeSel = routeWrap.querySelector('.chip.selected');
     if(routeSel) fields.route = routeSel.dataset.value;
+    if(swapWrap){ const sw = swapWrap.querySelector('.chip.selected'); if(sw) fields.swap = (sw.dataset.value === SWAP_OPTS[1]); }
     if(roomsWrap){
       const ids = Array.from(roomsWrap.querySelectorAll('.chip.selected')).map(c=>c.dataset.id);
       if(ids.length>0) fields.resourceIds = ids;
@@ -1766,17 +1783,29 @@ function loadBusy(){
 }
 let busyLoadedKey = '';
 function toMinSafe(t){ const m = String(t||'').match(/^(\d{1,2}):(\d{2})/); return m ? (+m[1])*60 + (+m[2]) : null; }
-/** 個室がその日（選んだ時間）にもう埋まっているか。一晩押さえの日は1組でも入っていれば埋まり */
+/** 入れ替え（前半・後半）の選択肢。2026-12-01 橋沢さん「予約機能で入れ替え出来るように」 */
+const SWAP_OPTS = ['なし（一晩）', '入れ替えあり（2時間）'];
+function modalSwap(){ return selectedChip('swapChips') === SWAP_OPTS[1]; }
+/** 予約が個室を使う時間（分）。入れ替えあり＝2時間・一晩押さえ＝閉店まで */
+function resvRoomSpan(r){
+  const s = toMinSafe(r.start); if(s === null) return null;
+  if(r.swap) return [s, s + 120];
+  if(r.wholeDay) return [s, Infinity];
+  let e = toMinSafe(r.end); if(e === null || e <= s) e = s + 120; // 終わり未入力は2時間とみなす
+  return [s, e];
+}
+/** 個室がその日（選んだ時間）にもう埋まっているか。一晩押さえ同士は1組でも入っていれば埋まり。入れ替えありは2時間だけ使う */
 function roomBusyBy(resourceId){
   const h = document.getElementById('f_hour').value, m = document.getElementById('f_minute').value;
   const t = (h && m) ? toMinSafe(h+':'+m) : null;
+  const newSwap = modalSwap();
   return busyResv.find(r=>{
     if(r.resourceIds.indexOf(resourceId) === -1) return false;
-    if(r.wholeDay || t === null) return true;
-    const s = toMinSafe(r.start);
-    if(s === null) return true;
-    let e = toMinSafe(r.end); if(e === null || e <= s) e = s + 120; // 終わり未入力は2時間とみなす
-    return t < e && s < t + (e - s);
+    if(t === null) return true;
+    const sp = resvRoomSpan(r); if(!sp) return true;
+    const stay = (r.roomStay === undefined) ? (r.wholeDay ? null : (sp[1] - sp[0])) : r.roomStay;
+    const ne = newSwap ? t + 120 : (stay === null ? Infinity : t + stay);
+    return t < sp[1] && sp[0] < ne;
   }) || null;
 }
 function buildRoomChips(){
@@ -1788,6 +1817,7 @@ function buildRoomChips(){
     // カウンターなど個室以外は単一資源を自動選択・チップ非表示
     selectedRoomIds = [store.resources[0].id];
     labelEl.textContent = 'カウンター';
+    const swapF0 = document.getElementById('swapField'); if(swapF0) swapF0.style.display = 'none';
     return;
   }
   // 店を切り替えたとき、前の店の部屋が選ばれたまま残らないようにする。すしは最初カウンターを選んでおく
@@ -1795,6 +1825,8 @@ function buildRoomChips(){
   const onlyRooms = store.resources.every(x=>x.type==='個室');
   if(!onlyRooms && selectedRoomIds.length===0) selectedRoomIds = [store.resources[0].id];
   labelEl.innerHTML = (onlyRooms ? '個室ナンバー・複数選べます' : '席（カウンター・個室）') + ' <b style="color:#B23A3A">必須</b>';
+  // 入れ替えは個室だけ（カウンターは2時間制で回すので出さない）
+  const swapF = document.getElementById('swapField'); if(swapF) swapF.style.display = '';
   store.resources.forEach(r=>{
     const c = document.createElement('div');
     const busy = (r.type === '個室') ? roomBusyBy(r.id) : null;
@@ -1872,6 +1904,7 @@ function openModal(storeId, resourceIds, dateStr, time){
   });
   buildChips('routeChips', ROUTES, '電話', null);
   buildChips('statusChips', ['確定','仮押さえ'], '確定', null);
+  buildChips('swapChips', SWAP_OPTS, SWAP_OPTS[0], null);
   document.getElementById('f_pin').value = getCachedPin();
   document.getElementById('modalErr').textContent = '';
   document.getElementById('overlay').classList.add('show');
@@ -1882,6 +1915,7 @@ function openModal(storeId, resourceIds, dateStr, time){
   document.getElementById(id).addEventListener('change', refreshWarnings);
 });
 document.getElementById('f_hour').addEventListener('change', ()=>{ buildRoomChips(); refreshWarnings(); });
+document.getElementById('swapChips').addEventListener('click', ()=> setTimeout(()=>{ buildRoomChips(); refreshWarnings(); }, 0));
 document.getElementById('f_minute').addEventListener('change', ()=>{ buildRoomChips(); refreshWarnings(); });
 document.getElementById('f_date').addEventListener('change', loadBusy);
 
@@ -1974,7 +2008,8 @@ document.getElementById('saveBtn').onclick = ()=>{
       memberNumber: document.getElementById('f_member').value,
       amount: document.getElementById('f_amount').value,
       route: selectedChip('routeChips'),
-      status: selectedChip('statusChips')
+      status: selectedChip('statusChips'),
+      swap: modalSwap() && resourceIds.some(id=>{ const x = storeOf(storeId).resources.find(y=>y.id===id); return x && x.type==='個室'; })
     };
     google.script.run.withSuccessHandler((res)=>{
       unlock();
@@ -2000,7 +2035,7 @@ document.getElementById('saveBtn').onclick = ()=>{
     } else {
       doSave();
     }
-  }).withFailureHandler(doSave).getConflictInfo(storeId, resourceIds, dateStr, startTime);
+  }).withFailureHandler(doSave).getConflictInfo(storeId, resourceIds, dateStr, startTime, modalSwap());
 };
 
 /* ---------- 起動 ---------- */

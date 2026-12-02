@@ -1260,7 +1260,7 @@ function drawWeekList(w){
       + closed + '<span class="wlcount">'+(items.length ? items.length+'件・'+people+'名' : '予約なし')+'</span></div>'
       + items.map(it=>
           '<div class="wlitem '+(it.status==='仮押さえ'?'temp':'')+'">'
-          + '<span class="wltime">'+(it.start||'<span class="unset">時間未定</span>')+'</span>'
+          + '<span class="wltime">'+(weekTime(it)||'<span class="unset">時間未定</span>')+'</span>'
           + '<span class="storechip '+(it.storeId||'')+'">'+(it.storeId==='yakiniku'?'焼肉':'すし')+'</span>'
           + '<span class="wlroom">'+escapeHtml(it.rooms.join('+'))+'</span>'
           + '<span class="wlname">'+escapeHtml(it.name)+(it.party?' '+it.party+'名':'')+'</span>'
@@ -1289,7 +1289,7 @@ function drawWeek(w){
       const items = (w.cells[d]||{})[r.id] || [];
       html += '<td class="'+(d===today?'today':'')+'" data-date="'+d+'">' + items.map(it=>
         '<div class="wk '+(it.status==='仮押さえ'?'temp':'')+' '+(it.storeId||'')+'">'
-        + '<b>'+(it.start||'時間未定')+'</b> '+escapeHtml(it.name)+(it.party?' '+it.party+'名':'') + routeBadge(it.route)
+        + '<b>'+(weekTime(it)||'時間未定')+'</b> '+escapeHtml(it.name)+(it.party?' '+it.party+'名':'') + routeBadge(it.route)
         + (it.request ? '<div class="wkreq">'+escapeHtml(it.request)+'</div>' : '') + '</div>').join('') + '</td>';
     });
     html += '</tr>';
@@ -1350,7 +1350,7 @@ function renderTodayTable(tbodyId, items, dateStr){
     const statusClass = it.status==='確定' ? 'confirmed' : (it.status==='仮押さえ' ? 'temp' : 'cancel');
     tr.className = 'tapRow';
     tr.onclick = (e)=>{ if(e.target.closest('button')) return; showDayView(dateStr || currentDate, 'today', it.id); };
-    tr.innerHTML = '<td class="opcell"></td><td>'+(it.start||'<span class="unset">時間未定</span>')+'</td>'
+    tr.innerHTML = '<td class="opcell"></td><td>'+(weekTime(it)||'<span class="unset">時間未定</span>')+'</td>'
       + '<td><span class="storechip '+it.storeId+'">'+(it.storeId==='yakiniku'?'焼肉':'すし')+'</span> '+escapeHtml(it.roomName)
       + (it.linked ? '<span class="linkBadge">連結:'+escapeHtml(it.roomName)+'</span>' : '') + '</td>'
       + '<td>'+(it.partySize||'-')+'</td>'
@@ -1787,6 +1787,8 @@ let busyLoadedKey = '';
 function toMinSafe(t){ const m = String(t||'').match(/^(\d{1,2}):(\d{2})/); return m ? (+m[1])*60 + (+m[2]) : null; }
 /** 入れ替え：予約ごとに終わりの時刻を自由に選ぶ（2026-12-02 橋沢さん「時間もそれぞれなので、前の予定が終わり次第入れられるように」）。保存する値＝開始からの分数・0＝閉店まで */
 function fmtDur(m){ const h = Math.floor(m/60), mm = m%60; return (h ? h+'時間' : '') + (mm ? ((mm===30 && h) ? '半' : mm+'分') : ''); }
+/** 週表示の時間（終わりの時間があれば「18:00〜20:00」） */
+function weekTime(it){ return it.start ? it.start + (it.end ? '〜' + it.end : '') : ''; }
 function minToHHMM(m){ return String(Math.floor(m/60)).padStart(2,'0') + ':' + String(m%60).padStart(2,'0'); }
 /** 一覧に出す時間。終わりの時間が決まっている予約は「18:00〜20:00」 */
 function timeLabel(r){ if(!r.startRaw) return ''; const s = toMinSafe(r.startRaw); return (r.swap && s !== null) ? r.startRaw + '〜' + minToHHMM(Math.min(s + (r.swapMin || 120), 24*60)) : r.startRaw; }

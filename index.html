@@ -582,19 +582,19 @@ function switchView(v){ try{ localStorage.setItem('kizuna_view', v); }catch(e){}
     <div class="field"><label>日付 <b style="color:#B23A3A">必須</b></label><input type="date" id="f_date"></div>
     <div class="row2">
       <div class="field">
-        <label>時間（任意）</label>
+        <label>始まりの時間（任意）</label>
         <div class="row2">
           <select id="f_hour"><option value="">時</option></select>
           <select id="f_minute"><option value="">分</option></select>
         </div>
       </div>
-      <div class="field"><label>人数（任意）</label><input type="number" id="f_party" min="1"></div>
+      <div class="field" id="swapField">
+        <label>終わりの時間（任意）</label>
+        <select id="f_endsel"><option value="0">未定</option></select>
+      </div>
     </div>
-    <div class="field" id="swapField">
-      <label>終わりの時刻（同じ個室に次の組を入れるとき）</label>
-      <select id="f_endsel"><option value="0">閉店まで（次の組なし）</option></select>
-      <div class="hint">次の組を入れるときは、この組の終わりの時刻を選びます（15分きざみ）。その時刻から同じ部屋に次の組を入れられます。あとから入れる組の時間を選んで埋まっている部屋を押すと、前の組をその時刻までに区切れます</div>
-    </div>
+    <div class="hint" id="swapHint">終わりの時間を選ぶと、その時刻から同じ個室に次の組を入れられます（15分きざみ）。未定のままだと、その個室はその日ずっと埋まった扱いになります（あとから次の組を入れるときに、埋まっている部屋を押せば区切れます）</div>
+    <div class="field"><label>人数（任意）</label><input type="number" id="f_party" min="1"></div>
     <div class="field"><label>お名前（任意・空なら「仮押さえ」として表示）</label><input type="text" id="f_name" placeholder="例）山田様"></div>
     <div class="field">
       <label>要望（任意・自由記述）</label>
@@ -964,7 +964,7 @@ function floorByTime(a, c){ return String(a.start).localeCompare(String(c.start)
 function floorBlockHtml(r){
   const hasNote = floorSplitReq(r).notes.length > 0;
   return '<div class="fr-b" data-resv="'+escapeAttr(r.id)+'">'
-    + '<div class="fr-bt"><b>'+(r.startRaw || '時間未定')+'</b>'+(hasNote ? '<span class="fr-star">※</span>' : '')+(r.partySize ? '<span class="fr-party">'+r.partySize+'名</span>' : '<span class="fr-party np">人数未定</span>')+'</div>'
+    + '<div class="fr-bt"><b>'+(timeLabel(r) || '時間未定')+'</b>'+(hasNote ? '<span class="fr-star">※</span>' : '')+(r.partySize ? '<span class="fr-party">'+r.partySize+'名</span>' : '<span class="fr-party np">人数未定</span>')+'</div>'
     + '<div class="fr-name">'+escapeHtml(r.name ? r.name : '仮押さえ')+'</div>'
     + (r.swap ? '<div class="fr-swap">入替 〜'+escapeHtml(r.end||'')+'</div>' : '')
     + floorDetailHtml(r, 'fr')
@@ -1058,7 +1058,7 @@ function drawFloor(ctx){
 
   // スマホ用「部屋ごとの予約」一覧（部屋番号順・カウンターは最後）。名前・人数・時刻・料理・※注意を切らずに出す
   const rowHtml = (r)=> '<div class="rlRow'+(r.status==='確定'?'':' temp')+'" data-resv="'+escapeAttr(r.id)+'">'
-    + '<div class="rlHead"><b>'+(r.startRaw || '時間未定')+'</b> <span class="rlName">'+escapeHtml(r.name||'仮押さえ')+'</span> '
+    + '<div class="rlHead"><b>'+(timeLabel(r) || '時間未定')+'</b> <span class="rlName">'+escapeHtml(r.name||'仮押さえ')+'</span> '
     + (r.partySize ? r.partySize+'名' : '<span class="status-tag temp">人数未定</span>')
     + (r.status==='確定' ? '' : ' <span class="status-tag temp">仮押さえ</span>')
     + (groups[r.id] ? ' <span class="linkBadge">連結 '+groups[r.id].map(roomNumberOf).join('+')+'</span>' : '') + '</div>'
@@ -1102,7 +1102,7 @@ function drawFloor(ctx){
     if(dayCounter.length) rlHtml += '<div class="rlGroup"><div class="rlRoom">カウンター（'+dayCounter.length+'組）</div>'+dayCounter.map(rowHtml).join('')+'</div>';
     clistEl.innerHTML = dayCounter.length ? dayCounter.map(r=>
         '<div class="nrItem'+(r.status==='確定'?'':' temp')+'" data-resv="'+escapeAttr(r.id)+'">'
-        + '<span class="nrTime">'+(r.startRaw || '<span class="unset">時間未定</span>')+'</span>'
+        + '<span class="nrTime">'+(timeLabel(r) || '<span class="unset">時間未定</span>')+'</span>'
         + '<b>'+escapeHtml(r.name||'仮押さえ')+'</b>'+(r.partySize?' '+r.partySize+'名':'<span class="status-tag temp">人数未定</span>')
         + (!ctx.allDay && here.indexOf(r) !== -1 ? '<span class="linkBadge">いま</span>' : '')
         + (r.status==='確定'?'':'<span class="status-tag temp">仮押さえ</span>')
@@ -1160,7 +1160,7 @@ function drawFloor(ctx){
   const noRoom = resv.filter(r=> !r.resourceIds || r.resourceIds.length === 0).sort(floorByTime);
   side.innerHTML = noRoom.length ? noRoom.map(r=>
       '<div class="nrItem'+(r.status==='確定'?'':' temp')+'" data-resv="'+escapeAttr(r.id)+'">'
-      + '<span class="nrTime">'+(r.startRaw || '<span class="unset">時間未定</span>')+'</span>'
+      + '<span class="nrTime">'+(timeLabel(r) || '<span class="unset">時間未定</span>')+'</span>'
       + '<span class="storechip '+escapeAttr(r.ownerStoreId||'')+'">'+(r.ownerStoreId==='sushi'?'すし':'焼肉')+'</span>'
       + '<b>'+escapeHtml(r.name||'仮押さえ')+'</b>'+(r.partySize?' '+r.partySize+'名':'')
       + (r.status==='確定'?'':'<span class="status-tag temp">仮押さえ</span>') + routeBadge(r.route)
@@ -1628,7 +1628,7 @@ function renderList(store, resv){
     const tr = document.createElement('tr');
     const statusClass = r.status==='確定' ? 'confirmed' : (r.status==='仮押さえ' ? 'temp' : 'cancel');
     tr.innerHTML = '<td class="opcell"></td>'
-      + '<td>'+(r.startRaw||'<span class="unset">時間未定</span>')+'</td>'
+      + '<td>'+(timeLabel(r)||'<span class="unset">時間未定</span>')+'</td>'
       + '<td>'+roomLabel+'</td>'
       + '<td>'+(r.partySize||'-')+'</td>'
       + '<td>'+escapeHtml(displayName(r))+routeBadge(r.route)+(r.otherStoreName ? '<span class="linkBadge">'+escapeHtml(r.otherStoreName)+'の予約</span>' : '')+'</td>'
@@ -1663,13 +1663,13 @@ function toggleDetail(tr, r, store){
     + '金額：' + escapeHtml(r.amount || '（未登録）') + '　／　経路：' + escapeHtml(r.route||'（未登録）')
     + '<div class="hist">' + histHtml + '</div>'
     + (hasRooms(store) ? '<div style="margin-top:6px"><label style="font-size:10px;color:#888">席・個室（複数選べます）</label><div class="chips" id="'+uid+'_rooms">'+roomChipsHtml+'</div></div>' : '')
-    + (hasRooms(store) ? '<div style="margin-top:6px"><label style="font-size:10px;color:#888">終わりの時刻（同じ個室に次の組を入れるとき）</label><select id="'+uid+'_swap">'
+    + '<div class="editGrid" id="'+uid+'">'
+    + '<div><label>お名前</label><input type="text" class="e_name" value="'+escapeAttr(r.name)+'"></div>'
+    + '<div><label>始まりの時間</label><div style="display:flex;gap:4px"><select class="e_hour">'+hourOptionsHtml(rh)+'</select><select class="e_minute">'+minuteOptionsHtml(rm)+'</select></div></div>'
+    + (hasRooms(store) ? '<div><label>終わりの時間</label><select id="'+uid+'_swap">'
       + (function(){ const s0 = toMinSafe(r.start); const cur = (r.swap && s0 !== null) ? s0 + (r.swapMin || 120) : 0;
           const hs = HOUR_OPTIONS.map(x=>String(x).padStart(2,'0')); const dh = hs.indexOf(rh) !== -1 ? rh : hs[0], dm = MINUTE_OPTIONS.indexOf(rm) !== -1 ? rm : MINUTE_OPTIONS[0];
           const s = toMinSafe(dh+':'+dm); return endOptionsHtml(s, (s !== null && cur >= s + 30) ? cur : 0); })() + '</select></div>' : '')
-    + '<div class="editGrid" id="'+uid+'">'
-    + '<div><label>お名前</label><input type="text" class="e_name" value="'+escapeAttr(r.name)+'"></div>'
-    + '<div><label>時間</label><div style="display:flex;gap:4px"><select class="e_hour">'+hourOptionsHtml(rh)+'</select><select class="e_minute">'+minuteOptionsHtml(rm)+'</select></div></div>'
     + '<div><label>人数</label><input type="number" min="1" class="e_party" value="'+escapeAttr(r.partySize)+'"></div>'
     + '<div><label>会員番号</label><input type="text" class="e_member" value="'+escapeAttr(r.memberNumber)+'"></div>'
     + '<div><label>要望</label><input type="text" class="e_request" value="'+escapeAttr(r.request)+'"></div>'
@@ -1788,16 +1788,18 @@ function toMinSafe(t){ const m = String(t||'').match(/^(\d{1,2}):(\d{2})/); retu
 /** 入れ替え：予約ごとに終わりの時刻を自由に選ぶ（2026-12-02 橋沢さん「時間もそれぞれなので、前の予定が終わり次第入れられるように」）。保存する値＝開始からの分数・0＝閉店まで */
 function fmtDur(m){ const h = Math.floor(m/60), mm = m%60; return (h ? h+'時間' : '') + (mm ? ((mm===30 && h) ? '半' : mm+'分') : ''); }
 function minToHHMM(m){ return String(Math.floor(m/60)).padStart(2,'0') + ':' + String(m%60).padStart(2,'0'); }
+/** 一覧に出す時間。終わりの時間が決まっている予約は「18:00〜20:00」 */
+function timeLabel(r){ if(!r.startRaw) return ''; const s = toMinSafe(r.startRaw); return (r.swap && s !== null) ? r.startRaw + '〜' + minToHHMM(Math.min(s + (r.swapMin || 120), 24*60)) : r.startRaw; }
 /** 終わりの時刻の選択肢（開始の30分後〜6時間後・15分きざみ）。value＝終わりの時刻（0時からの分）・0＝閉店まで */
 function endOptionsHtml(startMin, selEnd){
-  let h = '<option value="0"'+(selEnd?'':' selected')+'>閉店まで（次の組なし）</option>';
+  let h = '<option value="0"'+(selEnd?'':' selected')+'>未定</option>';
   if(startMin === null || startMin === undefined) return h;
   let found = !selEnd;
   for(let e = startMin + 30; e <= Math.min(startMin + 360, 24*60); e += 15){
     const on = e === selEnd; if(on) found = true;
-    h += '<option value="'+e+'"'+(on?' selected':'')+'>'+minToHHMM(e)+' まで（'+fmtDur(e-startMin)+'）</option>';
+    h += '<option value="'+e+'"'+(on?' selected':'')+'>'+minToHHMM(e)+'（'+fmtDur(e-startMin)+'）</option>';
   }
-  if(!found && selEnd > startMin) h += '<option value="'+selEnd+'" selected>'+minToHHMM(selEnd)+' まで（'+fmtDur(selEnd-startMin)+'）</option>';
+  if(!found && selEnd > startMin) h += '<option value="'+selEnd+'" selected>'+minToHHMM(selEnd)+'（'+fmtDur(selEnd-startMin)+'）</option>';
   return h;
 }
 function modalStartMin(){ const h = document.getElementById('f_hour').value, m = document.getElementById('f_minute').value; return (h && m) ? toMinSafe(h+':'+m) : null; }
@@ -1865,6 +1867,7 @@ function buildRoomChips(){
     selectedRoomIds = [store.resources[0].id];
     labelEl.textContent = 'カウンター';
     const swapF0 = document.getElementById('swapField'); if(swapF0) swapF0.style.display = 'none';
+    const swapH0 = document.getElementById('swapHint'); if(swapH0) swapH0.style.display = 'none';
     return;
   }
   // 店を切り替えたとき、前の店の部屋が選ばれたまま残らないようにする。すしは最初カウンターを選んでおく
@@ -1874,6 +1877,7 @@ function buildRoomChips(){
   labelEl.innerHTML = (onlyRooms ? '個室ナンバー・複数選べます' : '席（カウンター・個室）') + ' <b style="color:#B23A3A">必須</b>';
   // 入れ替えは個室だけ（カウンターは2時間制で回すので出さない）
   const swapF = document.getElementById('swapField'); if(swapF) swapF.style.display = '';
+  const swapH = document.getElementById('swapHint'); if(swapH) swapH.style.display = '';
   const _sn = document.getElementById('splitNote'); if(_sn) _sn.remove();
   store.resources.forEach(r=>{
     const c = document.createElement('div');

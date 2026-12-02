@@ -591,9 +591,9 @@ function switchView(v){ try{ localStorage.setItem('kizuna_view', v); }catch(e){}
       <div class="field"><label>人数（任意）</label><input type="number" id="f_party" min="1"></div>
     </div>
     <div class="field" id="swapField">
-      <label>入れ替え（個室を前半・後半で使う）</label>
-      <div class="chips" id="swapChips"></div>
-      <div class="hint">前半のお客様なら、使う長さを選びます（その時間で次の組を入れられます）。後半を入れるときは、時間を選んでから埋まっている部屋を押すと、前の組を前半に区切れます</div>
+      <label>終わりの時刻（同じ個室に次の組を入れるとき）</label>
+      <select id="f_endsel"><option value="0">閉店まで（次の組なし）</option></select>
+      <div class="hint">次の組を入れるときは、この組の終わりの時刻を選びます（15分きざみ）。その時刻から同じ部屋に次の組を入れられます。あとから入れる組の時間を選んで埋まっている部屋を押すと、前の組をその時刻までに区切れます</div>
     </div>
     <div class="field"><label>お名前（任意・空なら「仮押さえ」として表示）</label><input type="text" id="f_name" placeholder="例）山田様"></div>
     <div class="field">
@@ -1663,9 +1663,10 @@ function toggleDetail(tr, r, store){
     + '金額：' + escapeHtml(r.amount || '（未登録）') + '　／　経路：' + escapeHtml(r.route||'（未登録）')
     + '<div class="hist">' + histHtml + '</div>'
     + (hasRooms(store) ? '<div style="margin-top:6px"><label style="font-size:10px;color:#888">席・個室（複数選べます）</label><div class="chips" id="'+uid+'_rooms">'+roomChipsHtml+'</div></div>' : '')
-    + (hasRooms(store) ? '<div style="margin-top:6px"><label style="font-size:10px;color:#888">入れ替え（個室を前半・後半で使う）</label><div class="chips" id="'+uid+'_swap">'
-      + (function(){ const cur = r.swap ? (r.swapMin || 120) : 0; const ch = SWAP_CHOICES.slice(); if(!ch.some(x=>x[1]===cur)) ch.push([fmtDur(cur), cur]);
-          return ch.map(x=> '<div class="chip'+(x[1]===cur?' selected':'')+'" data-min="'+x[1]+'">'+escapeHtml(x[0])+'</div>').join(''); })() + '</div></div>' : '')
+    + (hasRooms(store) ? '<div style="margin-top:6px"><label style="font-size:10px;color:#888">終わりの時刻（同じ個室に次の組を入れるとき）</label><select id="'+uid+'_swap">'
+      + (function(){ const s0 = toMinSafe(r.start); const cur = (r.swap && s0 !== null) ? s0 + (r.swapMin || 120) : 0;
+          const hs = HOUR_OPTIONS.map(x=>String(x).padStart(2,'0')); const dh = hs.indexOf(rh) !== -1 ? rh : hs[0], dm = MINUTE_OPTIONS.indexOf(rm) !== -1 ? rm : MINUTE_OPTIONS[0];
+          const s = toMinSafe(dh+':'+dm); return endOptionsHtml(s, (s !== null && cur >= s + 30) ? cur : 0); })() + '</select></div>' : '')
     + '<div class="editGrid" id="'+uid+'">'
     + '<div><label>お名前</label><input type="text" class="e_name" value="'+escapeAttr(r.name)+'"></div>'
     + '<div><label>時間</label><div style="display:flex;gap:4px"><select class="e_hour">'+hourOptionsHtml(rh)+'</select><select class="e_minute">'+minuteOptionsHtml(rm)+'</select></div></div>'
@@ -1685,16 +1686,13 @@ function toggleDetail(tr, r, store){
     roomsWrap.querySelectorAll('.chip').forEach(c=>{ c.onclick = ()=> c.classList.toggle('selected'); });
   }
   const swapWrap = dr.querySelector('#'+uid+'_swap');
-  if(swapWrap){
-    swapWrap.querySelectorAll('.chip').forEach(c=>{ c.onclick = ()=>{
-      swapWrap.querySelectorAll('.chip').forEach(x=> x.classList.remove('selected')); c.classList.add('selected');
-    }; });
-  }
   const routeWrap = dr.querySelector('#'+uid+'_route');
   routeWrap.querySelectorAll('.chip').forEach(c=>{ c.onclick = ()=>{
     routeWrap.querySelectorAll('.chip').forEach(x=> x.classList.remove('selected')); c.classList.add('selected');
   }; });
   const wrap = dr.querySelector('#'+uid);
+  if(swapWrap){ const reEnd = ()=>{ const hh = wrap.querySelector('.e_hour').value, mm = wrap.querySelector('.e_minute').value; const s = (hh && mm) ? toMinSafe(hh+':'+mm) : null; const cur = Number(swapWrap.value) || 0; swapWrap.innerHTML = endOptionsHtml(s, (s !== null && cur >= s + 30) ? cur : 0); };
+    wrap.querySelector('.e_hour').addEventListener('change', reEnd); wrap.querySelector('.e_minute').addEventListener('change', reEnd); }
   document.getElementById(uid+'_save').onclick = ()=>{
     const h = wrap.querySelector('.e_hour').value, m = wrap.querySelector('.e_minute').value;
     const fields = {
@@ -1707,7 +1705,7 @@ function toggleDetail(tr, r, store){
     };
     const routeSel = routeWrap.querySelector('.chip.selected');
     if(routeSel) fields.route = routeSel.dataset.value;
-    if(swapWrap){ const sw = swapWrap.querySelector('.chip.selected'); if(sw) fields.swap = Number(sw.dataset.min) || 0; }
+    if(swapWrap){ const e = Number(swapWrap.value) || 0, s = (h && m) ? toMinSafe(h+':'+m) : toMinSafe(r.start); fields.swap = (s !== null && e > s) ? e - s : 0; }
     if(roomsWrap){
       const ids = Array.from(roomsWrap.querySelectorAll('.chip.selected')).map(c=>c.dataset.id);
       if(ids.length>0) fields.resourceIds = ids;
@@ -1787,14 +1785,30 @@ function loadBusy(){
 }
 let busyLoadedKey = '';
 function toMinSafe(t){ const m = String(t||'').match(/^(\d{1,2}):(\d{2})/); return m ? (+m[1])*60 + (+m[2]) : null; }
-/** 入れ替え（前半・後半）の選択肢。2026-12-01 橋沢さん「予約機能で入れ替え出来るように」 */
-const SWAP_CHOICES = [['なし（一晩）',0],['1時間半',90],['2時間',120],['2時間半',150],['3時間',180]];
-const SWAP_OPTS = SWAP_CHOICES.map(x=>x[0]);
-function swapMinOf(label){ const c = SWAP_CHOICES.find(x=>x[0]===label); return c ? c[1] : 0; }
+/** 入れ替え：予約ごとに終わりの時刻を自由に選ぶ（2026-12-02 橋沢さん「時間もそれぞれなので、前の予定が終わり次第入れられるように」）。保存する値＝開始からの分数・0＝閉店まで */
 function fmtDur(m){ const h = Math.floor(m/60), mm = m%60; return (h ? h+'時間' : '') + (mm ? ((mm===30 && h) ? '半' : mm+'分') : ''); }
 function minToHHMM(m){ return String(Math.floor(m/60)).padStart(2,'0') + ':' + String(m%60).padStart(2,'0'); }
-/** 入れ替えの長さ（分）。0＝一晩 */
-function modalSwap(){ return swapMinOf(selectedChip('swapChips')); }
+/** 終わりの時刻の選択肢（開始の30分後〜6時間後・15分きざみ）。value＝終わりの時刻（0時からの分）・0＝閉店まで */
+function endOptionsHtml(startMin, selEnd){
+  let h = '<option value="0"'+(selEnd?'':' selected')+'>閉店まで（次の組なし）</option>';
+  if(startMin === null || startMin === undefined) return h;
+  let found = !selEnd;
+  for(let e = startMin + 30; e <= Math.min(startMin + 360, 24*60); e += 15){
+    const on = e === selEnd; if(on) found = true;
+    h += '<option value="'+e+'"'+(on?' selected':'')+'>'+minToHHMM(e)+' まで（'+fmtDur(e-startMin)+'）</option>';
+  }
+  if(!found && selEnd > startMin) h += '<option value="'+selEnd+'" selected>'+minToHHMM(selEnd)+' まで（'+fmtDur(selEnd-startMin)+'）</option>';
+  return h;
+}
+function modalStartMin(){ const h = document.getElementById('f_hour').value, m = document.getElementById('f_minute').value; return (h && m) ? toMinSafe(h+':'+m) : null; }
+/** 開始時刻が変わったら、終わりの時刻の選択肢を作り直す（選んでいた終わりの時刻は、開始の30分後以降なら残す） */
+function rebuildEndSel(){
+  const sel = document.getElementById('f_endsel'); if(!sel) return;
+  const cur = Number(sel.value) || 0, s = modalStartMin();
+  sel.innerHTML = endOptionsHtml(s, (s !== null && cur >= s + 30) ? cur : 0);
+}
+/** 入れ替えの長さ（分）。0＝閉店まで */
+function modalSwap(){ const sel = document.getElementById('f_endsel'); const s = modalStartMin(), e = sel ? (Number(sel.value) || 0) : 0; return (s !== null && e > s) ? e - s : 0; }
 /** 後半を入れるために前半に区切る予約（予約ID→{start分, name}）。保存するとき、前の組の終わり＝この予約の開始時刻 */
 let pendingSplits = {};
 function activeSplits(resourceIds){
@@ -1813,7 +1827,7 @@ function showSplitNote(){
   const list = activeSplits(selectedRoomIds); if(!list.length) return;
   const h = document.getElementById('f_hour').value, m = document.getElementById('f_minute').value;
   const d = document.createElement('div'); d.id = 'splitNote'; d.className = 'splitNote';
-  d.innerHTML = list.map(x=> '🔄 ' + escapeHtml(pendingSplits[x.id].name) + '（' + escapeHtml(pendingSplits[x.id].startRaw) + '〜）は ' + h + ':' + m + ' までの前半になります').join('<br>')
+  d.innerHTML = list.map(x=> '🔄 ' + escapeHtml(pendingSplits[x.id].name) + '（' + escapeHtml(pendingSplits[x.id].startRaw) + '〜）は ' + h + ':' + m + ' までになります（そのあと次の組）').join('<br>')
     + ' <a href="#" id="splitUndo">やめる</a>';
   wrap.parentNode.insertBefore(d, wrap.nextSibling);
   document.getElementById('splitUndo').onclick = (e)=>{ e.preventDefault(); pendingSplits = {}; buildRoomChips(); refreshWarnings(); };
@@ -1879,7 +1893,7 @@ function buildRoomChips(){
         c.onclick = ()=>{
           const nm = busy.name ? String(busy.name).replace(/様$/, '') + '様' : '仮押さえ';
           if(!confirm(seatLabel(r) + 'は ' + busy.startRaw + '〜 の ' + nm + 'が使っています。\n\n'
-            + nm + 'を ' + minToHHMM(tNew) + ' までの前半（' + fmtDur(tNew - bs) + '）にして、\nこの予約を後半（' + minToHHMM(tNew) + '〜）に入れますか？')) return;
+            + nm + 'を ' + minToHHMM(tNew) + ' まで（' + fmtDur(tNew - bs) + '）にして、\nこの予約を ' + minToHHMM(tNew) + '〜 で入れますか？')) return;
           pendingSplits[busy.id] = { start: bs, name: nm, startRaw: busy.startRaw, t: tNew };
           if(selectedRoomIds.indexOf(r.id) === -1) selectedRoomIds.push(r.id);
           buildRoomChips(); refreshWarnings();
@@ -1954,7 +1968,7 @@ function openModal(storeId, resourceIds, dateStr, time){
   });
   buildChips('routeChips', ROUTES, '電話', null);
   buildChips('statusChips', ['確定','仮押さえ'], '確定', null);
-  buildChips('swapChips', SWAP_OPTS, SWAP_OPTS[0], null);
+  document.getElementById('f_endsel').innerHTML = endOptionsHtml(null, 0); rebuildEndSel();
   pendingSplits = {};
   document.getElementById('f_pin').value = getCachedPin();
   document.getElementById('modalErr').textContent = '';
@@ -1965,9 +1979,9 @@ function openModal(storeId, resourceIds, dateStr, time){
   document.getElementById(id).addEventListener('input', refreshWarnings);
   document.getElementById(id).addEventListener('change', refreshWarnings);
 });
-document.getElementById('f_hour').addEventListener('change', ()=>{ buildRoomChips(); refreshWarnings(); });
-document.getElementById('swapChips').addEventListener('click', ()=> setTimeout(()=>{ buildRoomChips(); refreshWarnings(); }, 0));
-document.getElementById('f_minute').addEventListener('change', ()=>{ buildRoomChips(); refreshWarnings(); });
+document.getElementById('f_hour').addEventListener('change', ()=>{ rebuildEndSel(); buildRoomChips(); refreshWarnings(); });
+document.getElementById('f_endsel').addEventListener('change', ()=>{ buildRoomChips(); refreshWarnings(); });
+document.getElementById('f_minute').addEventListener('change', ()=>{ rebuildEndSel(); buildRoomChips(); refreshWarnings(); });
 document.getElementById('f_date').addEventListener('change', loadBusy);
 
 /** 選んだ個室ナンバーが「繋げて使える並び」かどうかを判定する（隣接=番号が連続）。 */

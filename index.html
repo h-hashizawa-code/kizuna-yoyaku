@@ -360,6 +360,9 @@ html.sp .floorbar input[type=date]{flex:1 1 150px}
 .fr-linkonly .fr-sub{font-weight:bold;white-space:normal}
 .fr-swap{font-size:11px;font-weight:bold;color:#B26A00}
 .linkBadge.swapBadge{background:#FFF1DC;color:#B26A00}
+.roomChip.busy.splittable{cursor:pointer;border-style:dashed;border-color:#B26A00}
+.roomChip .splitHint{color:#B26A00;font-weight:bold}
+.splitNote{margin-top:6px;font-size:12px;color:#B26A00;background:#FFF8EC;border-radius:6px;padding:6px 8px}
 .fr-bt{flex-wrap:wrap;display:flex;justify-content:space-between;align-items:baseline;gap:2px;font-size:clamp(9px,calc(var(--u)*.27),13px)}
 .fr-party.np{color:#B23A3A}
 .frMeal{font-size:clamp(9px,calc(var(--u)*.27),14px);color:#00424A;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-all}
@@ -590,7 +593,7 @@ function switchView(v){ try{ localStorage.setItem('kizuna_view', v); }catch(e){}
     <div class="field" id="swapField">
       <label>入れ替え（個室を前半・後半で使う）</label>
       <div class="chips" id="swapChips"></div>
-      <div class="hint">「入れ替えあり」にすると、この予約は2時間で終わる扱いになり、そのあとの時間に次の組を入れられます。時間を先に選ぶと空いている部屋が出ます</div>
+      <div class="hint">前半のお客様なら、使う長さを選びます（その時間で次の組を入れられます）。後半を入れるときは、時間を選んでから埋まっている部屋を押すと、前の組を前半に区切れます</div>
     </div>
     <div class="field"><label>お名前（任意・空なら「仮押さえ」として表示）</label><input type="text" id="f_name" placeholder="例）山田様"></div>
     <div class="field">
@@ -1661,7 +1664,8 @@ function toggleDetail(tr, r, store){
     + '<div class="hist">' + histHtml + '</div>'
     + (hasRooms(store) ? '<div style="margin-top:6px"><label style="font-size:10px;color:#888">席・個室（複数選べます）</label><div class="chips" id="'+uid+'_rooms">'+roomChipsHtml+'</div></div>' : '')
     + (hasRooms(store) ? '<div style="margin-top:6px"><label style="font-size:10px;color:#888">入れ替え（個室を前半・後半で使う）</label><div class="chips" id="'+uid+'_swap">'
-      + SWAP_OPTS.map((v,k)=> '<div class="chip'+((k===1)===!!r.swap?' selected':'')+'" data-value="'+escapeAttr(v)+'">'+escapeHtml(v)+'</div>').join('') + '</div></div>' : '')
+      + (function(){ const cur = r.swap ? (r.swapMin || 120) : 0; const ch = SWAP_CHOICES.slice(); if(!ch.some(x=>x[1]===cur)) ch.push([fmtDur(cur), cur]);
+          return ch.map(x=> '<div class="chip'+(x[1]===cur?' selected':'')+'" data-min="'+x[1]+'">'+escapeHtml(x[0])+'</div>').join(''); })() + '</div></div>' : '')
     + '<div class="editGrid" id="'+uid+'">'
     + '<div><label>お名前</label><input type="text" class="e_name" value="'+escapeAttr(r.name)+'"></div>'
     + '<div><label>時間</label><div style="display:flex;gap:4px"><select class="e_hour">'+hourOptionsHtml(rh)+'</select><select class="e_minute">'+minuteOptionsHtml(rm)+'</select></div></div>'
@@ -1703,7 +1707,7 @@ function toggleDetail(tr, r, store){
     };
     const routeSel = routeWrap.querySelector('.chip.selected');
     if(routeSel) fields.route = routeSel.dataset.value;
-    if(swapWrap){ const sw = swapWrap.querySelector('.chip.selected'); if(sw) fields.swap = (sw.dataset.value === SWAP_OPTS[1]); }
+    if(swapWrap){ const sw = swapWrap.querySelector('.chip.selected'); if(sw) fields.swap = Number(sw.dataset.min) || 0; }
     if(roomsWrap){
       const ids = Array.from(roomsWrap.querySelectorAll('.chip.selected')).map(c=>c.dataset.id);
       if(ids.length>0) fields.resourceIds = ids;
@@ -1768,9 +1772,9 @@ let busyKey = '';
 function loadBusy(){
   const dateStr = document.getElementById('f_date').value;
   const key = currentModalStoreId + '|' + dateStr;
-  if(!dateStr){ busyResv = []; busyKey = key; buildRoomChips(); return; }
+  if(!dateStr){ busyResv = []; busyKey = key; pendingSplits = {}; buildRoomChips(); return; }
   if(key === busyKey){ buildRoomChips(); return; }
-  busyKey = key; busyResv = []; busyLoadedKey = '';
+  busyKey = key; busyResv = []; busyLoadedKey = ''; pendingSplits = {};
   // 日の画面でさっき受け取った同じ日のデータがあれば、それを使う（往復しない）
   const memo = dayMemo[key];
   if(memo && Date.now() - memo.t < 60000){
@@ -1784,12 +1788,40 @@ function loadBusy(){
 let busyLoadedKey = '';
 function toMinSafe(t){ const m = String(t||'').match(/^(\d{1,2}):(\d{2})/); return m ? (+m[1])*60 + (+m[2]) : null; }
 /** 入れ替え（前半・後半）の選択肢。2026-12-01 橋沢さん「予約機能で入れ替え出来るように」 */
-const SWAP_OPTS = ['なし（一晩）', '入れ替えあり（2時間）'];
-function modalSwap(){ return selectedChip('swapChips') === SWAP_OPTS[1]; }
+const SWAP_CHOICES = [['なし（一晩）',0],['1時間半',90],['2時間',120],['2時間半',150],['3時間',180]];
+const SWAP_OPTS = SWAP_CHOICES.map(x=>x[0]);
+function swapMinOf(label){ const c = SWAP_CHOICES.find(x=>x[0]===label); return c ? c[1] : 0; }
+function fmtDur(m){ const h = Math.floor(m/60), mm = m%60; return (h ? h+'時間' : '') + (mm ? ((mm===30 && h) ? '半' : mm+'分') : ''); }
+function minToHHMM(m){ return String(Math.floor(m/60)).padStart(2,'0') + ':' + String(m%60).padStart(2,'0'); }
+/** 入れ替えの長さ（分）。0＝一晩 */
+function modalSwap(){ return swapMinOf(selectedChip('swapChips')); }
+/** 後半を入れるために前半に区切る予約（予約ID→{start分, name}）。保存するとき、前の組の終わり＝この予約の開始時刻 */
+let pendingSplits = {};
+function activeSplits(resourceIds){
+  const h = document.getElementById('f_hour').value, m = document.getElementById('f_minute').value;
+  const t = (h && m) ? toMinSafe(h+':'+m) : null;
+  if(t === null) return [];
+  return Object.keys(pendingSplits).filter(id=>{
+    const r = busyResv.find(x=>x.id===id);
+    return r && pendingSplits[id].t === t && t - pendingSplits[id].start >= 30 && r.resourceIds.some(x=> resourceIds.indexOf(x) !== -1);
+  }).map(id=>({ id: id, minutes: t - pendingSplits[id].start }));
+}
+/** 部屋のチップの下に「前の組を前半にする」予定を出す */
+function showSplitNote(){
+  const wrap = document.getElementById('roomChips'); if(!wrap) return;
+  const old = document.getElementById('splitNote'); if(old) old.remove();
+  const list = activeSplits(selectedRoomIds); if(!list.length) return;
+  const h = document.getElementById('f_hour').value, m = document.getElementById('f_minute').value;
+  const d = document.createElement('div'); d.id = 'splitNote'; d.className = 'splitNote';
+  d.innerHTML = list.map(x=> '🔄 ' + escapeHtml(pendingSplits[x.id].name) + '（' + escapeHtml(pendingSplits[x.id].startRaw) + '〜）は ' + h + ':' + m + ' までの前半になります').join('<br>')
+    + ' <a href="#" id="splitUndo">やめる</a>';
+  wrap.parentNode.insertBefore(d, wrap.nextSibling);
+  document.getElementById('splitUndo').onclick = (e)=>{ e.preventDefault(); pendingSplits = {}; buildRoomChips(); refreshWarnings(); };
+}
 /** 予約が個室を使う時間（分）。入れ替えあり＝2時間・一晩押さえ＝閉店まで */
 function resvRoomSpan(r){
   const s = toMinSafe(r.start); if(s === null) return null;
-  if(r.swap) return [s, s + 120];
+  if(r.swap) return [s, s + (r.swapMin || 120)];
   if(r.wholeDay) return [s, Infinity];
   let e = toMinSafe(r.end); if(e === null || e <= s) e = s + 120; // 終わり未入力は2時間とみなす
   return [s, e];
@@ -1803,8 +1835,9 @@ function roomBusyBy(resourceId){
     if(r.resourceIds.indexOf(resourceId) === -1) return false;
     if(t === null) return true;
     const sp = resvRoomSpan(r); if(!sp) return true;
+    if(pendingSplits[r.id] && pendingSplits[r.id].t === t && t - sp[0] >= 30) return false; // 前半に区切る予定の組＝この予約の開始時刻で終わる（区切ったときの時刻のままのときだけ）
     const stay = (r.roomStay === undefined) ? (r.wholeDay ? null : (sp[1] - sp[0])) : r.roomStay;
-    const ne = newSwap ? t + 120 : (stay === null ? Infinity : t + stay);
+    const ne = newSwap ? t + newSwap : (stay === null ? Infinity : t + stay);
     return t < sp[1] && sp[0] < ne;
   }) || null;
 }
@@ -1827,6 +1860,7 @@ function buildRoomChips(){
   labelEl.innerHTML = (onlyRooms ? '個室ナンバー・複数選べます' : '席（カウンター・個室）') + ' <b style="color:#B23A3A">必須</b>';
   // 入れ替えは個室だけ（カウンターは2時間制で回すので出さない）
   const swapF = document.getElementById('swapField'); if(swapF) swapF.style.display = '';
+  const _sn = document.getElementById('splitNote'); if(_sn) _sn.remove();
   store.resources.forEach(r=>{
     const c = document.createElement('div');
     const busy = (r.type === '個室') ? roomBusyBy(r.id) : null;
@@ -1836,6 +1870,21 @@ function buildRoomChips(){
       c.className = 'chip roomChip busy';
       c.innerHTML = seatLabel(r) + '<small>' + escapeHtml((busy.startRaw || '') + ' ' + (busy.name || '仮押さえ')).trim() + '</small>';
       c.title = '使用中';
+      const hh = document.getElementById('f_hour').value, mi = document.getElementById('f_minute').value;
+      const tNew = (hh && mi) ? toMinSafe(hh+':'+mi) : null, bs = toMinSafe(busy.startRaw);
+      if(tNew !== null && bs !== null && tNew - bs >= 30){
+        // 前の組のあとに入れたい＝前の組を前半に区切れる
+        c.className += ' splittable';
+        c.innerHTML += '<small class="splitHint">押すと入れ替え</small>';
+        c.onclick = ()=>{
+          const nm = busy.name ? String(busy.name).replace(/様$/, '') + '様' : '仮押さえ';
+          if(!confirm(seatLabel(r) + 'は ' + busy.startRaw + '〜 の ' + nm + 'が使っています。\n\n'
+            + nm + 'を ' + minToHHMM(tNew) + ' までの前半（' + fmtDur(tNew - bs) + '）にして、\nこの予約を後半（' + minToHHMM(tNew) + '〜）に入れますか？')) return;
+          pendingSplits[busy.id] = { start: bs, name: nm, startRaw: busy.startRaw, t: tNew };
+          if(selectedRoomIds.indexOf(r.id) === -1) selectedRoomIds.push(r.id);
+          buildRoomChips(); refreshWarnings();
+        };
+      }
       wrap.appendChild(c);
       return;
     }
@@ -1850,6 +1899,7 @@ function buildRoomChips(){
     };
     wrap.appendChild(c);
   });
+  showSplitNote();
 }
 function buildChips(containerId, values, defaultValue, fieldId){
   const wrap = document.getElementById(containerId);
@@ -1905,6 +1955,7 @@ function openModal(storeId, resourceIds, dateStr, time){
   buildChips('routeChips', ROUTES, '電話', null);
   buildChips('statusChips', ['確定','仮押さえ'], '確定', null);
   buildChips('swapChips', SWAP_OPTS, SWAP_OPTS[0], null);
+  pendingSplits = {};
   document.getElementById('f_pin').value = getCachedPin();
   document.getElementById('modalErr').textContent = '';
   document.getElementById('overlay').classList.add('show');
@@ -2009,7 +2060,8 @@ document.getElementById('saveBtn').onclick = ()=>{
       amount: document.getElementById('f_amount').value,
       route: selectedChip('routeChips'),
       status: selectedChip('statusChips'),
-      swap: modalSwap() && resourceIds.some(id=>{ const x = storeOf(storeId).resources.find(y=>y.id===id); return x && x.type==='個室'; })
+      swap: resourceIds.some(id=>{ const x = storeOf(storeId).resources.find(y=>y.id===id); return x && x.type==='個室'; }) ? modalSwap() : 0,
+      splitPrev: activeSplits(resourceIds)
     };
     google.script.run.withSuccessHandler((res)=>{
       unlock();
